@@ -3,6 +3,9 @@
   hosts: controller
   gather_facts: true
 
+  vars:
+    ts_auth_key: "{{ lookup('env', 'tailscale_auth_key') }}"
+
   tasks:
     - name: Check if Tailscale is already installed
       ansible.builtin.command: which tailscale
@@ -30,13 +33,30 @@
       changed_when: false
       failed_when: false
 
-    - name: Connect devserver01 to Tailnet with MagicDNS enabled
-      ansible.builtin.command: >
-        tailscale up
-        --auth-key={{ lookup('env', 'tailscale_auth_key') }}
-        --accept-dns=true
-        --hostname=devserver01
+    - name: Parse current Tailscale backend state
+      ansible.builtin.set_fact:
+        tailscale_backend_state: "{{ (tailscale_status.stdout | from_json).BackendState | default('Unknown') }}"
       when:
-        - tailscale_status.rc != 0 or '"BackendState":"Running"' not in tailscale_status.stdout
+        - tailscale_status.rc == 0
+        - tailscale_status.stdout | length > 0
+
+    - name: Fail fast if tailscale_auth_key is missing in Semaphore environment
+      ansible.builtin.assert:
+        that:
+          - ts_auth_key | length > 0
+        fail_msg: "tailscale_auth_key is empty. Add it to Semaphore Environment variables before running."
+      when: (tailscale_backend_state | default('')) != 'Running'
+
+    - name: Connect devserver01 to Tailnet
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - up
+          - "--auth-key={{ ts_auth_key }}"
+          - "--hostname=devserver01"
+          - "--accept-dns=false"
+          - "--reset"
+          - "--timeout=30s"
+      when: (tailscale_backend_state | default('')) != 'Running'
       no_log: true
       become: true
