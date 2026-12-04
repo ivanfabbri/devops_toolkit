@@ -10,13 +10,19 @@
         name: monitoring_network
         state: present
 
-    - name: Create a directory to map Grafana information
+    - name: Create directories to map Grafana data and provisioning
       ansible.builtin.file:
-        path: /opt/grafana
+        path: "{{ item }}"
         state: directory
-        mode: '0700'
+        mode: '0755'
         owner: "{{ uid }}"
         group: "{{ gid }}"
+      loop:
+        - /opt/grafana
+        - /opt/grafana/provisioning
+        - /opt/grafana/provisioning/datasources
+        - /opt/grafana/provisioning/dashboards
+        - /opt/grafana/provisioning/dashboards/json
       become: true
 
     - name: Stop the existing Grafana container (if running)
@@ -43,7 +49,12 @@
           - "3001:3000"
         volumes:
           - /opt/grafana:/var/lib/grafana
+          - /opt/grafana/provisioning:/etc/grafana/provisioning:ro
+        dns_servers:
+          - "100.100.100.100"
         env:
+          # Tailscale MagicDNS suffix for private K8s observability datasources (e.g. tailnet-xxxx.ts.net)
+          TS_TAILNET: "{{ lookup('env', 'ts_tailnet') }}"
           # SSO with Authentik provider
           GF_SERVER_ROOT_URL: "{{ lookup('env', 'grafana_domain_url') }}"
           GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
